@@ -53,10 +53,23 @@ nav button.on{color:var(--red)}
 .toast.show{opacity:1}
 .empty{color:var(--sub);text-align:center;padding:24px 0}
 h3{margin:4px 0 8px;font-size:15px}
+header h1{display:inline-flex;align-items:center;gap:6px}
+.share{display:block;margin-top:8px;width:100%;background:#fff;color:var(--red);border:none;border-radius:8px;padding:8px;font-size:15px;font-weight:800}
+.members{position:static}
+.dot{width:9px;height:9px;border-radius:50%;background:#ffd34d;display:inline-block}
+.dot.ok{background:#7CFC9A}.dot.ng{background:#ffd34d}
+.syncNote{display:none;background:#fff6d6;color:#7a5b00;font-size:12px;padding:6px 14px}
+.join{position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;align-items:center;justify-content:center;z-index:40;padding:20px}
+.join.show{display:flex}
+.jbox{background:#fff;border-radius:16px;padding:18px;width:100%;max-width:360px}
+.jbox .chip{margin:0 4px 6px 0}
+.jsub{font-size:13px;color:var(--sub);margin:10px 0 6px}
+.jskip{display:block;margin:12px auto 0;background:none;border:none;color:var(--sub);font-size:14px}
 </style>
 </head>
 <body>
-<header><span class="tot" id="hTotal">0円</span><h1>ハマワリ</h1></header>
+<header><span class="tot" id="hTotal">0円</span><h1>ハマワリ <span class="dot" id="sync"></span></h1><button class="share" id="shareBtn">友達を招待</button></header>
+<div class="syncNote" id="syncNote"></div>
 <div class="members" id="members"></div>
 
 <section id="s-menu" class="on">
@@ -76,6 +89,13 @@ h3{margin:4px 0 8px;font-size:15px}
   <button data-s="bill">会計</button>
 </nav>
 <div class="toast" id="toast"></div>
+<div class="join" id="join"><div class="jbox">
+  <h3>ハマワリに参加</h3>
+  <div id="joinList"></div>
+  <p class="jsub">はじめてなら名前を入れてね</p>
+  <div class="custom" style="padding:0"><input id="joinName" placeholder="名前" maxlength="12"><button class="btn" id="joinGo">参加</button></div>
+  <button class="jskip" id="joinSkip">見るだけ</button>
+</div></div>
 
 <script>
 // 価格は税込（標準店舗）。店舗・時期で変わることがあるので、違うときは「値段で追加」を使う
@@ -117,139 +137,230 @@ const MENU = {
 const TIERS=[110,132,165,176,220,242,264,286,297,308,319,363,385,418,429,528];
 const CATS=["値段で追加",...Object.keys(MENU)];
 
-let st = load() || {members:["自分"], sel:[0], orders:[], round:1, cat:"期間限定"};
-function load(){try{return JSON.parse(localStorage.getItem("hamawari"))}catch(e){return null}}
-function save(){try{localStorage.setItem("hamawari",JSON.stringify(st))}catch(e){}}
+// ===== 共有ルーム（ntfy.sh を中継に使う。ルームIDを知っている人だけが参加できる）=====
+const RELAY="https://ntfy.sh/";
 const $=id=>document.getElementById(id);
 const yen=n=>Math.round(n).toLocaleString()+"円";
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const rid=n=>{const a=crypto.getRandomValues(new Uint8Array(n));return Array.from(a,b=>"abcdefghijkmnpqrstuvwxyz23456789"[b%32]).join("")};
+const ls={get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+
+const params=new URLSearchParams(location.search);
+let room=params.get("r");
+if(!room||!/^[a-z0-9]{8,32}$/.test(room)){room=rid(12);history.replaceState(null,"","?r="+room)}
+const TOPIC="hamawari-"+room, KEY="hamawari-room-"+room;
+const shareURL=()=>location.origin+location.pathname+"?r="+room;
+
+// 端末ごとの保存：イベント履歴・未送信分・自分のID・選択中の人・UI設定
+let local=ls.get(KEY)||{events:[],outbox:[],me:null,sel:[],round:1,cat:"期間限定"};
+const seen=new Set(local.events.map(e=>e.eid));
+function persist(){ls.set(KEY,local)}
+
+// イベントから状態を組み立てる
+let S={members:[],orders:[]};
+function rebuild(){
+  const members=new Map(), orders=new Map();
+  for(const e of local.events){
+    if(e.t==="member"){ if(!members.has(e.id)) members.set(e.id,{id:e.id,name:e.name}); }
+    else if(e.t==="rename"){ const m=members.get(e.id); if(m) m.name=e.name; }
+    else if(e.t==="rmember"){ if(![...orders.values()].some(o=>o.who.includes(e.id))) members.delete(e.id); }
+    else if(e.t==="order"){ orders.set(e.id,{id:e.id,name:e.name,price:e.price,who:e.who,by:e.by}); }
+    else if(e.t==="del"){ orders.delete(e.id); }
+    else if(e.t==="reset"){ orders.clear(); }
+  }
+  S.members=[...members.values()];
+  S.orders=[...orders.values()].map(o=>({...o,who:o.who.filter(w=>members.has(w))})).filter(o=>o.who.length);
+  local.sel=local.sel.filter(id=>members.has(id));
+  if(!local.sel.length&&local.me&&members.has(local.me)) local.sel=[local.me];
+}
+function ingest(e){
+  if(!e||!e.eid||seen.has(e.eid)) return false;
+  seen.add(e.eid); local.events.push(e); return true;
+}
+function emit(e){
+  e.eid=rid(10); e.at=Date.now();
+  ingest(e); local.outbox.push(e); persist(); rebuild(); renderAll(); flush();
+}
+let flushing=false;
+async function flush(){
+  if(flushing||!local.outbox.length) return; flushing=true;
+  try{
+    while(local.outbox.length){
+      const e=local.outbox[0];
+      const r=await fetch(RELAY+TOPIC,{method:"POST",body:JSON.stringify(e)});
+      if(!r.ok) throw new Error(r.status);
+      local.outbox.shift(); persist();
+    }
+    setSync(true);
+  }catch(err){ setSync(false); setTimeout(flush,4000); }
+  finally{ flushing=false; renderSyncNote(); }
+}
+
+// 受信：since=all で過去の分（中継側に約12時間残る）も取り直す
+let es;
+function connect(){
+  es=new EventSource(RELAY+TOPIC+"/sse?since=all");
+  es.onopen=()=>{setSync(true);flush()};
+  es.onerror=()=>setSync(false);
+  es.onmessage=ev=>{
+    let m,e; try{m=JSON.parse(ev.data);e=JSON.parse(m.message)}catch(x){return}
+    if(m.event!=="message") return;
+    if(ingest(e)){persist();rebuild();renderAll()}
+  };
+}
+let online=false;
+function setSync(v){online=v;$("sync").className="dot "+(v?"ok":"ng");renderSyncNote()}
+function renderSyncNote(){
+  $("syncNote").textContent = local.outbox.length ? `未送信 ${local.outbox.length}件（つながったら自動で送ります）` : (online?"":"接続中…");
+  $("syncNote").style.display=$("syncNote").textContent?"block":"none";
+}
 
 function toast(t){const e=$("toast");e.textContent=t;e.classList.add("show");clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove("show"),1400)}
+const nameOf=id=>(S.members.find(m=>m.id===id)||{}).name||"?";
 
+// ===== 参加 =====
+function askJoin(){
+  const claimed=new Set(local.events.filter(e=>e.t==="member"&&e.self).map(e=>e.id));
+  const free=S.members.filter(m=>!claimed.has(m.id));
+  $("joinList").innerHTML=free.length?`<p class="jsub">もう追加されている人なら名前をタップ</p>`+free.map(m=>`<button class="chip" data-id="${m.id}">${esc(m.name)}</button>`).join(" "):"";
+  $("join").classList.add("show"); 
+}
+$("joinList").onclick=e=>{const b=e.target.closest("[data-id]");if(!b)return;
+  local.me=b.dataset.id;local.sel=[local.me];persist();$("join").classList.remove("show");rebuild();renderAll();toast(nameOf(local.me)+" として参加しました")};
+$("joinGo").onclick=()=>{const n=$("joinName").value.trim();if(!n)return;
+  const id=rid(8);local.me=id;local.sel=[id];$("join").classList.remove("show");emit({t:"member",id,name:n.slice(0,12),self:true})};
+$("joinSkip").onclick=()=>$("join").classList.remove("show");
+async function share(){
+  const url=shareURL();
+  if(navigator.share){try{await navigator.share({title:"ハマワリ",text:"はま寿司の割り勘に参加してね",url});return}catch(e){if(e.name==="AbortError")return}}
+  try{await navigator.clipboard.writeText(url);toast("リンクをコピーしました")}catch(e){prompt("このリンクを送ってください",url)}
+}
+$("shareBtn").onclick=share;
+
+// ===== メンバー =====
 function renderMembers(){
-  $("members").innerHTML = st.members.map((m,i)=>`<button class="chip ${st.sel.includes(i)?"on":""}" data-i="${i}">${esc(m)}</button>`).join("")
+  $("members").innerHTML = S.members.map(m=>`<button class="chip ${local.sel.includes(m.id)?"on":""}" data-id="${m.id}">${esc(m.name)}${m.id===local.me?" (自分)":""}</button>`).join("")
     + `<button class="chip add" id="addM">＋ 人を追加</button>`;
-  const names = st.sel.map(i=>st.members[i]);
-  $("hint").textContent = names.length>1 ? `タップした品は ${names.join("・")} で割り勘` : `タップした品は ${names[0]||"—"} の分`;
+  const names=local.sel.map(nameOf);
+  $("hint").textContent = !names.length ? "上で誰の分か選んでください" : names.length>1 ? `タップした品は ${names.join("・")} で割り勘` : `タップした品は ${names[0]} の分`;
 }
 $("members").onclick=e=>{
   const b=e.target.closest("button"); if(!b) return;
   if(b.id==="addM"){
-    const n=prompt("名前を入力"); if(n&&n.trim()){st.members.push(n.trim()); st.sel=[st.members.length-1];}
-  }else{
-    const i=+b.dataset.i;
-    if(st.sel.includes(i)){ if(st.sel.length>1) st.sel=st.sel.filter(x=>x!==i); }
-    else st.sel.push(i);
+    const n=prompt("追加する人の名前（スマホを持ってない人など）"); if(n&&n.trim()){const id=rid(8);local.sel=[id];emit({t:"member",id,name:n.trim().slice(0,12)})}
+    return;
   }
-  save(); renderAll();
+  const id=b.dataset.id;
+  if(local.sel.includes(id)){ if(local.sel.length>1) local.sel=local.sel.filter(x=>x!==id); }
+  else local.sel.push(id);
+  persist(); renderMembers();
 };
-// 長押しで名前変更・削除
 let pressT;
-$("members").addEventListener("touchstart",e=>{
-  const b=e.target.closest(".chip[data-i]"); if(!b) return;
-  pressT=setTimeout(()=>editMember(+b.dataset.i),600);
-},{passive:true});
+$("members").addEventListener("touchstart",e=>{const b=e.target.closest(".chip[data-id]");if(!b)return;pressT=setTimeout(()=>editMember(b.dataset.id),600)},{passive:true});
 ["touchend","touchmove"].forEach(ev=>$("members").addEventListener(ev,()=>clearTimeout(pressT),{passive:true}));
-$("members").oncontextmenu=e=>{const b=e.target.closest(".chip[data-i]");if(b){e.preventDefault();editMember(+b.dataset.i)}};
-function editMember(i){
-  const n=prompt("名前を変更（空にすると削除）",st.members[i]); if(n===null) return;
-  if(n.trim()){st.members[i]=n.trim();}
+$("members").oncontextmenu=e=>{const b=e.target.closest(".chip[data-id]");if(b){e.preventDefault();editMember(b.dataset.id)}};
+function editMember(id){
+  const n=prompt("名前を変更（空にすると削除）",nameOf(id)); if(n===null) return;
+  if(n.trim()) emit({t:"rename",id,name:n.trim().slice(0,12)});
   else{
-    if(st.orders.some(o=>o.who.includes(i))){alert("この人の注文があるので削除できません");return}
-    if(st.members.length<=1) return;
-    st.members.splice(i,1);
-    st.orders.forEach(o=>o.who=o.who.map(w=>w>i?w-1:w));
-    st.sel=st.sel.filter(x=>x!==i).map(x=>x>i?x-1:x); if(!st.sel.length) st.sel=[0];
+    if(S.orders.some(o=>o.who.includes(id))){alert("この人の注文があるので削除できません");return}
+    local.sel=local.sel.filter(x=>x!==id); emit({t:"rmember",id});
   }
-  save(); renderAll();
 }
 
-function renderCats(){
-  $("cats").innerHTML=CATS.map(c=>`<button class="cat ${st.cat===c?"on":""}" data-c="${c}">${c}</button>`).join("");
-}
-$("cats").onclick=e=>{const b=e.target.closest("button");if(!b)return;st.cat=b.dataset.c;$("q").value="";save();renderCats();renderMenu()};
+// ===== メニュー =====
+function renderCats(){$("cats").innerHTML=CATS.map(c=>`<button class="cat ${local.cat===c?"on":""}" data-c="${c}">${c}</button>`).join("")}
+$("cats").onclick=e=>{const b=e.target.closest("button");if(!b)return;local.cat=b.dataset.c;$("q").value="";persist();renderCats();renderMenu()};
 $("q").oninput=renderMenu;
-
 function renderMenu(){
   const q=$("q").value.trim();
   if(q){
     const hits=[];for(const c in MENU)for(const it of MENU[c])if(it[0].includes(q))hits.push(it);
-    $("menuBody").innerHTML = hits.length? grid(hits) : `<div class="empty">見つからないときは「値段で追加」へ</div>`;
-    return;
+    $("menuBody").innerHTML=hits.length?grid(hits):`<div class="empty">見つからないときは「値段で追加」へ</div>`;return;
   }
-  if(st.cat==="値段で追加"){
+  if(local.cat==="値段で追加"){
     $("menuBody").innerHTML=`<div class="tiers">${TIERS.map(p=>`<button class="tier" data-n="${p}円の品" data-p="${p}">${p}</button>`).join("")}</div>
     <div class="custom"><input id="cName" placeholder="品名（任意）"><input id="cPrice" type="number" inputmode="numeric" placeholder="円" style="max-width:90px"><button class="btn" id="cAdd">追加</button></div>`;
-    $("cAdd").onclick=()=>{const p=+$("cPrice").value;if(p>0){addOrder($("cName").value.trim()||`${p}円の品`,p);$("cName").value="";$("cPrice").value=""}};
-  }else $("menuBody").innerHTML=grid(MENU[st.cat]);
+    $("cAdd").onclick=()=>{const p=Math.round(+$("cPrice").value);if(p>0&&p<100000){addOrder($("cName").value.trim()||`${p}円の品`,p);$("cName").value="";$("cPrice").value=""}};
+  }else $("menuBody").innerHTML=grid(MENU[local.cat]);
 }
 const grid=list=>`<div class="grid">${list.map(([n,p])=>`<button class="item" data-n="${esc(n)}" data-p="${p}">${esc(n)}<b>${p}円</b></button>`).join("")}</div>`;
 $("menuBody").onclick=e=>{const b=e.target.closest("[data-p]");if(b)addOrder(b.dataset.n,+b.dataset.p)};
 
 function addOrder(name,price){
-  st.orders.push({name,price,who:[...st.sel],t:Date.now()});
-  save(); renderTotal();
+  if(!local.sel.length){toast("先に上で誰の分か選んでね");return}
+  emit({t:"order",id:rid(8),name:name.slice(0,40),price,who:[...local.sel],by:local.me});
   if(navigator.vibrate) navigator.vibrate(15);
-  toast(`${name} → ${st.sel.map(i=>st.members[i]).join("・")}`);
+  toast(`${name} → ${local.sel.map(nameOf).join("・")}`);
 }
 
-function total(){return st.orders.reduce((s,o)=>s+o.price,0)}
+// ===== 注文履歴 =====
+const total=()=>S.orders.reduce((s,o)=>s+o.price,0);
 function renderTotal(){$("hTotal").textContent=yen(total())}
-
 function renderOrders(){
-  if(!st.orders.length){$("orders").innerHTML=`<div class="card empty">まだ注文がありません</div>`;return}
-  $("orders").innerHTML=`<div class="card">${st.orders.map((o,i)=>({o,i})).reverse().map(({o,i})=>`
-    <div class="row"><div>${esc(o.name)}<small>${o.who.map(w=>esc(st.members[w])).join("・")}${o.who.length>1?"で割り勘":""}</small></div>
-    <div style="display:flex;align-items:center;gap:6px"><b>${yen(o.price)}</b><button class="del" data-i="${i}">×</button></div></div>`).join("")}</div>`;
+  if(!S.orders.length){$("orders").innerHTML=`<div class="card empty">まだ注文がありません</div>`;return}
+  $("orders").innerHTML=`<div class="card">${[...S.orders].reverse().map(o=>`
+    <div class="row"><div>${esc(o.name)}<small>${o.who.map(w=>esc(nameOf(w))).join("・")}${o.who.length>1?"で割り勘":""}${o.by&&o.by!==o.who[0]?`（${esc(nameOf(o.by))}が入力）`:""}</small></div>
+    <div style="display:flex;align-items:center;gap:6px"><b>${yen(o.price)}</b><button class="del" data-id="${o.id}">×</button></div></div>`).join("")}</div>`;
 }
-$("orders").onclick=e=>{const b=e.target.closest(".del");if(!b)return;st.orders.splice(+b.dataset.i,1);save();renderAll()};
+$("orders").onclick=e=>{const b=e.target.closest(".del");if(b)emit({t:"del",id:b.dataset.id})};
 
-// 1人ずつの金額（割り勘の端数は合計が合うように配分）
+// ===== 会計 =====
 function shares(){
-  const n=st.members.length, exact=Array(n).fill(0);
-  st.orders.forEach(o=>o.who.forEach(w=>exact[w]+=o.price/o.who.length));
-  const base=exact.map(Math.floor); let rest=total()-base.reduce((a,b)=>a+b,0);
-  exact.map((v,i)=>[v-Math.floor(v),i]).sort((a,b)=>b[0]-a[0]).forEach(([,i])=>{if(rest>0){base[i]++;rest--}});
+  const exact=new Map(S.members.map(m=>[m.id,0]));
+  S.orders.forEach(o=>o.who.forEach(w=>exact.set(w,exact.get(w)+o.price/o.who.length)));
+  const ids=[...exact.keys()], base=new Map(ids.map(i=>[i,Math.floor(exact.get(i)+1e-9)]));
+  let rest=total()-[...base.values()].reduce((a,b)=>a+b,0);
+  ids.map(i=>[exact.get(i)-base.get(i),i]).sort((a,b)=>b[0]-a[0]||(a[1]<b[1]?-1:1)).forEach(([,i])=>{if(rest>0){base.set(i,base.get(i)+1);rest--}});
   return base;
 }
 function renderBill(){
-  const s=shares(), r=st.round;
-  const pay=s.map(v=>Math.ceil(v/r)*r), collected=pay.reduce((a,b)=>a+b,0), tot=total();
-  const items=i=>st.orders.filter(o=>o.who.includes(i)).length;
+  const s=shares(), r=local.round, tot=total();
+  const pay=new Map([...s].map(([i,v])=>[i,Math.ceil(v/r)*r])), collected=[...pay.values()].reduce((a,b)=>a+b,0);
+  const cnt=id=>S.orders.filter(o=>o.who.includes(id)).length;
   $("bill").innerHTML=`
   <div class="card">
     <h3>集める金額のきざみ</h3>
     <div class="seg">${[1,10,50,100].map(v=>`<button data-r="${v}" class="${r===v?"on":""}">${v===1?"1円単位":v+"円単位"}</button>`).join("")}</div>
-    ${st.members.map((m,i)=>`<div class="row"><div class="person">${esc(m)}<small>${items(i)}品・ちょうど ${yen(s[i])}</small></div><div class="big">${yen(pay[i])}</div></div>`).join("")}
+    ${S.members.map(m=>`<div class="row"><div class="person">${esc(m.name)}<small>${cnt(m.id)}品・ちょうど ${yen(s.get(m.id))}</small></div><div class="big">${yen(pay.get(m.id))}</div></div>`).join("")||`<div class="empty">まだ誰もいません</div>`}
   </div>
   <div class="card">
     <div class="row"><div>お会計（合計）</div><b>${yen(tot)}</b></div>
     <div class="row"><div>集める合計</div><b>${yen(collected)}</b></div>
     ${collected>tot?`<div class="row"><div>おつり（余り）</div><b>${yen(collected-tot)}</b></div>`:""}
   </div>
-  <div class="custom"><button class="btn gray" id="copy" style="flex:1">結果をコピー</button><button class="btn" id="reset" style="flex:1">新しい会計</button></div>`;
-  $("bill").querySelectorAll("[data-r]").forEach(b=>b.onclick=()=>{st.round=+b.dataset.r;save();renderBill()});
+  <div class="custom"><button class="btn gray" id="copy" style="flex:1">結果をコピー</button><button class="btn" id="reset" style="flex:1">注文を全部消す</button></div>
+  <div class="custom" style="padding-top:0"><button class="btn gray" id="newRoom" style="flex:1">別の会計（新しいルーム）を始める</button></div>`;
+  $("bill").querySelectorAll("[data-r]").forEach(b=>b.onclick=()=>{local.round=+b.dataset.r;persist();renderBill()});
   $("copy").onclick=()=>{
-    const txt=`【はま寿司 割り勘】合計 ${yen(tot)}\n`+st.members.map((m,i)=>`${m}：${yen(pay[i])}`).join("\n");
+    const txt=`【はま寿司 割り勘】合計 ${yen(tot)}\n`+S.members.map(m=>`${m.name}：${yen(pay.get(m.id))}`).join("\n");
     (navigator.clipboard?navigator.clipboard.writeText(txt):Promise.reject()).then(()=>toast("コピーしました")).catch(()=>prompt("コピーしてください",txt));
   };
-  $("reset").onclick=()=>{if(confirm("注文をすべて消して新しい会計を始めますか？（メンバーは残ります）")){st.orders=[];save();renderAll();show("menu")}};
+  $("reset").onclick=()=>{if(confirm("みんなの画面からも注文がすべて消えます。いいですか？")){emit({t:"reset"});show("menu")}};
+  $("newRoom").onclick=()=>{if(confirm("新しいルームを作ります。今のルームはこのリンクで後からも開けます（約12時間）。")) location.href=location.pathname};
 }
 
 function show(s){
   document.querySelectorAll("section").forEach(x=>x.classList.toggle("on",x.id==="s-"+s));
   document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("on",x.dataset.s===s));
-  $("members").style.display = s==="menu"?"flex":"none";
+  $("members").style.display=s==="menu"?"flex":"none";
   if(s==="orders")renderOrders(); if(s==="bill")renderBill();
   scrollTo(0,0);
 }
 document.querySelector("nav").onclick=e=>{const b=e.target.closest("button");if(b)show(b.dataset.s)};
 
-function renderAll(){renderMembers();renderCats();renderMenu();renderTotal();
+function renderAll(){
+  renderMembers();renderCats();renderMenu();renderTotal();
   if($("s-orders").classList.contains("on"))renderOrders();
-  if($("s-bill").classList.contains("on"))renderBill();}
-renderAll();
+  if($("s-bill").classList.contains("on"))renderBill();
+}
+
+rebuild(); renderAll(); renderSyncNote(); connect();
+// 自分がまだ参加していなければ、少し待って（過去分を受け取ってから）名前を聞く
+setTimeout(()=>{ if(!local.me) askJoin(); },1500);
+window.addEventListener("online",flush);
 if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
+
 </script>
 </body>
 </html>
