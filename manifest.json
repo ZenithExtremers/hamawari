@@ -1,0 +1,10 @@
+{
+  "name": "ハマワリ",
+  "short_name": "ハマワリ",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f6f4f1",
+  "theme_color": "#d7262e",
+  "lang": "ja"
+}

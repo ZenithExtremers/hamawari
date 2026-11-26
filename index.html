@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#d7262e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ハマワリ">
+<link rel="manifest" href="manifest.json">
+<title>ハマワリ</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+:root{--red:#d7262e;--ink:#222;--sub:#777;--line:#e6e6e6;--bg:#f6f4f1}
+body{margin:0;font-family:-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;background:var(--bg);color:var(--ink);padding-bottom:calc(76px + env(safe-area-inset-bottom))}
+header{position:sticky;top:0;z-index:10;background:var(--red);color:#fff;padding:calc(10px + env(safe-area-inset-top)) 14px 10px}
+header h1{margin:0;font-size:20px;letter-spacing:.05em}
+header .tot{float:right;font-size:18px;font-weight:700}
+.members{display:flex;gap:6px;overflow-x:auto;padding:10px 12px;background:#fff;border-bottom:1px solid var(--line);position:sticky;top:48px;z-index:9}
+.chip{flex:none;border:2px solid var(--line);background:#fff;border-radius:20px;padding:6px 12px;font-size:15px;font-weight:600}
+.chip.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.chip.add{border-style:dashed;color:var(--sub)}
+.hint{font-size:12px;color:var(--sub);padding:6px 14px 0}
+.cats{display:flex;gap:6px;overflow-x:auto;padding:8px 12px}
+.cat{flex:none;border:none;background:#fff;border-radius:8px;padding:8px 12px;font-size:14px;font-weight:600;color:var(--sub)}
+.cat.on{background:var(--red);color:#fff}
+.search{margin:0 12px 8px;width:calc(100% - 24px);padding:10px 12px;border:1px solid var(--line);border-radius:10px;font-size:16px}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;padding:0 12px}
+.item{background:#fff;border:none;border-radius:12px;padding:12px 10px;text-align:left;min-height:68px;display:flex;flex-direction:column;justify-content:space-between;font-size:14px;line-height:1.3;color:var(--ink)}
+.item b{font-size:16px;color:var(--red);margin-top:6px}
+.item:active{transform:scale(.96);background:#ffecec}
+.tiers{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:0 12px}
+.tier{background:#fff;border:2px solid var(--red);color:var(--red);border-radius:50%;aspect-ratio:1;font-size:17px;font-weight:800}
+.tier:active{background:var(--red);color:#fff}
+.custom{display:flex;gap:8px;padding:12px}
+.custom input{flex:1;padding:10px;border:1px solid var(--line);border-radius:10px;font-size:16px;min-width:0}
+.btn{background:var(--red);color:#fff;border:none;border-radius:10px;padding:10px 16px;font-size:16px;font-weight:700}
+.btn.gray{background:#fff;color:var(--ink);border:1px solid var(--line)}
+section{display:none}section.on{display:block}
+.card{background:#fff;margin:10px 12px;border-radius:12px;padding:12px 14px}
+.row{display:flex;justify-content:space-between;align-items:center;padding:9px 0;border-bottom:1px solid var(--line);gap:8px}
+.row:last-child{border-bottom:none}
+.row small{color:var(--sub);display:block;font-size:12px}
+.del{border:none;background:none;color:#bbb;font-size:20px;padding:0 4px}
+.person{font-size:17px;font-weight:700}
+.big{font-size:22px;font-weight:800;color:var(--red)}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#fff;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);z-index:20}
+nav button{flex:1;border:none;background:none;padding:12px 0;font-size:14px;font-weight:700;color:var(--sub)}
+nav button.on{color:var(--red)}
+.seg{display:flex;gap:6px;margin:6px 0 10px}
+.seg button{flex:1;border:1px solid var(--line);background:#fff;border-radius:8px;padding:8px 0;font-size:14px}
+.seg button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:rgba(0,0,0,.85);color:#fff;padding:10px 16px;border-radius:20px;font-size:14px;opacity:0;transition:.2s;pointer-events:none;z-index:30;white-space:nowrap}
+.toast.show{opacity:1}
+.empty{color:var(--sub);text-align:center;padding:24px 0}
+h3{margin:4px 0 8px;font-size:15px}
+</style>
+</head>
+<body>
+<header><span class="tot" id="hTotal">0円</span><h1>ハマワリ</h1></header>
+<div class="members" id="members"></div>
+
+<section id="s-menu" class="on">
+  <div class="hint" id="hint"></div>
+  <div class="cats" id="cats"></div>
+  <input class="search" id="q" placeholder="メニューを検索（例：サーモン）">
+  <div id="menuBody"></div>
+</section>
+
+<section id="s-orders"><div id="orders"></div></section>
+
+<section id="s-bill"><div id="bill"></div></section>
+
+<nav>
+  <button class="on" data-s="menu">メニュー</button>
+  <button data-s="orders">注文履歴</button>
+  <button data-s="bill">会計</button>
+</nav>
+<div class="toast" id="toast"></div>
+
+<script>
+// 価格は税込（標準店舗）。店舗・時期で変わることがあるので、違うときは「値段で追加」を使う
+const MENU = {
+  "期間限定":[
+    ["あぶらがれい",110],["国産 まいたけの天ぷら握り",110],["大切りみなみまぐろ天身",110],
+    ["淡路島産わかめのわかメンチ握り",132],["北海道産 大粒ほたて",165],["大えびフライ握り",176],
+    ["北海道産 茹でオオズワイガニ",319],["一本穴子",528],["濃厚北海道味噌ラーメン",429],
+    ["おつまみチーズ餃子",297],["ティラミスモンブラン",297],["蜜芋風パイ（バニラアイス添え）",363]
+  ],
+  "110円":[
+    ["まぐろ",110],["サーモン",110],["オニオンサーモン",110],["炙りサーモン",110],["えび",110],
+    ["えびアボカド",110],["いか",110],["たこ",110],["はまち",110],["玉子",110],["ねぎまぐろ軍艦",110],
+    ["コーン軍艦",110],["ツナサラダ軍艦",110],["生ハム",110],["合鴨オニオン",110],["サーモンオニオン",110],
+    ["豚塩カルビ",110],["ハンバーグマヨ",110],["山かけ納豆",110],["納豆",110],["山かけいかオクラ",110],
+    ["とろたくつつみ",110],["オクラ天握り",110],["ピリ辛まぐろたたきユッケ",110],
+    ["まぐろ二種盛り",110],["いなり（ごま入り）",110],["たくあん巻（ごま入り）",110],["かっぱ巻",110]
+  ],
+  "130〜180円":[
+    ["炙りぶりゆず塩",132],["活〆ぶり",132],["炙りとろサーモンチーズマヨ",165],["ほたてレアステーキ",165],
+    ["生ハムアボカド",165],["炙りたまごチーズマヨ",165],["天然赤えびレアステーキ",165],["真あじ",165],
+    ["とろいくら",165],["いか三種盛り",165],["えび天握り おろし盛り",165],["牛カルビ 旨辛ネギ盛り",165],
+    ["とろびんちょう 旨辛ネギ盛り",165],["とろびんちょうアボカド",165],["豚塩カルビ おろし盛り",165],
+    ["いか天 おろし盛り",165],["えび天 おろし盛り",165],["旨だし厚焼きたまごおろし添え",176],
+    ["ツナとブロッコリーのタルタルサラダ",176]
+  ],
+  "高めのお皿":[
+    ["富士山盛りまぐろ軍艦",319],["富士山盛りサーモン軍艦",319],["富士山盛りまかない軍艦",319]
+  ],
+  "麺・サイド":[
+    ["鴨そば",308],["えび天きつねうどん",363],["えび天鴨うどん",418],["ボンゴレパスタ",418],
+    ["はまっこまぐろたたき丼セット",385],["串セット",308],["チーズカリカリポテト",286],
+    ["茶碗蒸し",220],["あおさみそ汁",220]
+  ],
+  "デザート・飲み物":[
+    ["メロンソーダフロート",275],["コーヒーフロート",275],["ゆずレモン",165],["ホワイトウォーター",165]
+  ]
+};
+const TIERS=[110,132,165,176,220,242,264,286,297,308,319,363,385,418,429,528];
+const CATS=["値段で追加",...Object.keys(MENU)];
+
+let st = load() || {members:["自分"], sel:[0], orders:[], round:1, cat:"期間限定"};
+function load(){try{return JSON.parse(localStorage.getItem("hamawari"))}catch(e){return null}}
+function save(){try{localStorage.setItem("hamawari",JSON.stringify(st))}catch(e){}}
+const $=id=>document.getElementById(id);
+const yen=n=>Math.round(n).toLocaleString()+"円";
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+function toast(t){const e=$("toast");e.textContent=t;e.classList.add("show");clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove("show"),1400)}
+
+function renderMembers(){
+  $("members").innerHTML = st.members.map((m,i)=>`<button class="chip ${st.sel.includes(i)?"on":""}" data-i="${i}">${esc(m)}</button>`).join("")
+    + `<button class="chip add" id="addM">＋ 人を追加</button>`;
+  const names = st.sel.map(i=>st.members[i]);
+  $("hint").textContent = names.length>1 ? `タップした品は ${names.join("・")} で割り勘` : `タップした品は ${names[0]||"—"} の分`;
+}
+$("members").onclick=e=>{
+  const b=e.target.closest("button"); if(!b) return;
+  if(b.id==="addM"){
+    const n=prompt("名前を入力"); if(n&&n.trim()){st.members.push(n.trim()); st.sel=[st.members.length-1];}
+  }else{
+    const i=+b.dataset.i;
+    if(st.sel.includes(i)){ if(st.sel.length>1) st.sel=st.sel.filter(x=>x!==i); }
+    else st.sel.push(i);
+  }
+  save(); renderAll();
+};
+// 長押しで名前変更・削除
+let pressT;
+$("members").addEventListener("touchstart",e=>{
+  const b=e.target.closest(".chip[data-i]"); if(!b) return;
+  pressT=setTimeout(()=>editMember(+b.dataset.i),600);
+},{passive:true});
+["touchend","touchmove"].forEach(ev=>$("members").addEventListener(ev,()=>clearTimeout(pressT),{passive:true}));
+$("members").oncontextmenu=e=>{const b=e.target.closest(".chip[data-i]");if(b){e.preventDefault();editMember(+b.dataset.i)}};
+function editMember(i){
+  const n=prompt("名前を変更（空にすると削除）",st.members[i]); if(n===null) return;
+  if(n.trim()){st.members[i]=n.trim();}
+  else{
+    if(st.orders.some(o=>o.who.includes(i))){alert("この人の注文があるので削除できません");return}
+    if(st.members.length<=1) return;
+    st.members.splice(i,1);
+    st.orders.forEach(o=>o.who=o.who.map(w=>w>i?w-1:w));
+    st.sel=st.sel.filter(x=>x!==i).map(x=>x>i?x-1:x); if(!st.sel.length) st.sel=[0];
+  }
+  save(); renderAll();
+}
+
+function renderCats(){
+  $("cats").innerHTML=CATS.map(c=>`<button class="cat ${st.cat===c?"on":""}" data-c="${c}">${c}</button>`).join("");
+}
+$("cats").onclick=e=>{const b=e.target.closest("button");if(!b)return;st.cat=b.dataset.c;$("q").value="";save();renderCats();renderMenu()};
+$("q").oninput=renderMenu;
+
+function renderMenu(){
+  const q=$("q").value.trim();
+  if(q){
+    const hits=[];for(const c in MENU)for(const it of MENU[c])if(it[0].includes(q))hits.push(it);
+    $("menuBody").innerHTML = hits.length? grid(hits) : `<div class="empty">見つからないときは「値段で追加」へ</div>`;
+    return;
+  }
+  if(st.cat==="値段で追加"){
+    $("menuBody").innerHTML=`<div class="tiers">${TIERS.map(p=>`<button class="tier" data-n="${p}円の品" data-p="${p}">${p}</button>`).join("")}</div>
+    <div class="custom"><input id="cName" placeholder="品名（任意）"><input id="cPrice" type="number" inputmode="numeric" placeholder="円" style="max-width:90px"><button class="btn" id="cAdd">追加</button></div>`;
+    $("cAdd").onclick=()=>{const p=+$("cPrice").value;if(p>0){addOrder($("cName").value.trim()||`${p}円の品`,p);$("cName").value="";$("cPrice").value=""}};
+  }else $("menuBody").innerHTML=grid(MENU[st.cat]);
+}
+const grid=list=>`<div class="grid">${list.map(([n,p])=>`<button class="item" data-n="${esc(n)}" data-p="${p}">${esc(n)}<b>${p}円</b></button>`).join("")}</div>`;
+$("menuBody").onclick=e=>{const b=e.target.closest("[data-p]");if(b)addOrder(b.dataset.n,+b.dataset.p)};
+
+function addOrder(name,price){
+  st.orders.push({name,price,who:[...st.sel],t:Date.now()});
+  save(); renderTotal();
+  if(navigator.vibrate) navigator.vibrate(15);
+  toast(`${name} → ${st.sel.map(i=>st.members[i]).join("・")}`);
+}
+
+function total(){return st.orders.reduce((s,o)=>s+o.price,0)}
+function renderTotal(){$("hTotal").textContent=yen(total())}
+
+function renderOrders(){
+  if(!st.orders.length){$("orders").innerHTML=`<div class="card empty">まだ注文がありません</div>`;return}
+  $("orders").innerHTML=`<div class="card">${st.orders.map((o,i)=>({o,i})).reverse().map(({o,i})=>`
+    <div class="row"><div>${esc(o.name)}<small>${o.who.map(w=>esc(st.members[w])).join("・")}${o.who.length>1?"で割り勘":""}</small></div>
+    <div style="display:flex;align-items:center;gap:6px"><b>${yen(o.price)}</b><button class="del" data-i="${i}">×</button></div></div>`).join("")}</div>`;
+}
+$("orders").onclick=e=>{const b=e.target.closest(".del");if(!b)return;st.orders.splice(+b.dataset.i,1);save();renderAll()};
+
+// 1人ずつの金額（割り勘の端数は合計が合うように配分）
+function shares(){
+  const n=st.members.length, exact=Array(n).fill(0);
+  st.orders.forEach(o=>o.who.forEach(w=>exact[w]+=o.price/o.who.length));
+  const base=exact.map(Math.floor); let rest=total()-base.reduce((a,b)=>a+b,0);
+  exact.map((v,i)=>[v-Math.floor(v),i]).sort((a,b)=>b[0]-a[0]).forEach(([,i])=>{if(rest>0){base[i]++;rest--}});
+  return base;
+}
+function renderBill(){
+  const s=shares(), r=st.round;
+  const pay=s.map(v=>Math.ceil(v/r)*r), collected=pay.reduce((a,b)=>a+b,0), tot=total();
+  const items=i=>st.orders.filter(o=>o.who.includes(i)).length;
+  $("bill").innerHTML=`
+  <div class="card">
+    <h3>集める金額のきざみ</h3>
+    <div class="seg">${[1,10,50,100].map(v=>`<button data-r="${v}" class="${r===v?"on":""}">${v===1?"1円単位":v+"円単位"}</button>`).join("")}</div>
+    ${st.members.map((m,i)=>`<div class="row"><div class="person">${esc(m)}<small>${items(i)}品・ちょうど ${yen(s[i])}</small></div><div class="big">${yen(pay[i])}</div></div>`).join("")}
+  </div>
+  <div class="card">
+    <div class="row"><div>お会計（合計）</div><b>${yen(tot)}</b></div>
+    <div class="row"><div>集める合計</div><b>${yen(collected)}</b></div>
+    ${collected>tot?`<div class="row"><div>おつり（余り）</div><b>${yen(collected-tot)}</b></div>`:""}
+  </div>
+  <div class="custom"><button class="btn gray" id="copy" style="flex:1">結果をコピー</button><button class="btn" id="reset" style="flex:1">新しい会計</button></div>`;
+  $("bill").querySelectorAll("[data-r]").forEach(b=>b.onclick=()=>{st.round=+b.dataset.r;save();renderBill()});
+  $("copy").onclick=()=>{
+    const txt=`【はま寿司 割り勘】合計 ${yen(tot)}\n`+st.members.map((m,i)=>`${m}：${yen(pay[i])}`).join("\n");
+    (navigator.clipboard?navigator.clipboard.writeText(txt):Promise.reject()).then(()=>toast("コピーしました")).catch(()=>prompt("コピーしてください",txt));
+  };
+  $("reset").onclick=()=>{if(confirm("注文をすべて消して新しい会計を始めますか？（メンバーは残ります）")){st.orders=[];save();renderAll();show("menu")}};
+}
+
+function show(s){
+  document.querySelectorAll("section").forEach(x=>x.classList.toggle("on",x.id==="s-"+s));
+  document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("on",x.dataset.s===s));
+  $("members").style.display = s==="menu"?"flex":"none";
+  if(s==="orders")renderOrders(); if(s==="bill")renderBill();
+  scrollTo(0,0);
+}
+document.querySelector("nav").onclick=e=>{const b=e.target.closest("button");if(b)show(b.dataset.s)};
+
+function renderAll(){renderMembers();renderCats();renderMenu();renderTotal();
+  if($("s-orders").classList.contains("on"))renderOrders();
+  if($("s-bill").classList.contains("on"))renderBill();}
+renderAll();
+if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
+</script>
+</body>
+</html>
